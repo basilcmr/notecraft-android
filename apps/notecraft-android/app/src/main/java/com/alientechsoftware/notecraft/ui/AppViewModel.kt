@@ -77,6 +77,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var notebooksFolder by mutableStateOf("")
         private set
 
+    /** True when notebooks are stored in a user-selected custom folder rather than app storage. */
+    var usingCustomFolder by mutableStateOf(false)
+        private set
+
     /** The notebook open in the columns; null shows Recent Pages. */
     var navNotebook by mutableStateOf<String?>(null)
         private set
@@ -157,6 +161,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             opened.onSuccess { e ->
                 engine = e
                 notebooksFolder = e.notebooksFolder
+                usingCustomFolder = e.usingCustomFolder
+                e.fallbackNotice?.let { message = it }
                 reloadTree()
                 defaultSection = prefs.getString("defaultSection", null)
                 // Open where the person left off: the last notebook, or the first one.
@@ -299,6 +305,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDefaultFormat(format: String) = viewModelScope.launch {
         io { it.run("settings.default_format.set", mapOf("format" to format)) }?.let { defaultFormat = format }
+    }
+
+    /**
+     * Switches the notebooks root to [rawPath] (or resets to default app storage when null/blank),
+     * persists the choice only after `NoteCraftCore.open` succeeds, and reloads app state.
+     */
+    fun setNotebooksFolder(rawPath: String?, onResult: (Boolean) -> Unit = {}) = viewModelScope.launch {
+        val app = getApplication<Application>()
+        if (editor != null && !flushSave()) {
+            onResult(false)
+            return@launch
+        }
+        editor?.let { renameIfChanged(it) }
+        val trimmed = rawPath?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmed != null && !NoteCraftEngine.hasAllFilesAccess()) {
+            message = "Grant All files access first to use a custom notebooks folder."
+            onResult(false)
+            return@launch
+        }
+        val opened = withContext(files) {
+            runCatching {
+                val next = if (trimmed != null) {
+                    NoteCraftEngine.openAt(app, File(trimmed))
+                } else {
+                    NoteCraftEngine.openDefault(app)
+                }
+                next.followClock()
+                runCatching { next.prepareWelcome(app) }.onFailure { Log.w(TAG, "welcome payload", it) }
+                next
+            }
+        }
+        val next = opened.getOrElse {
+            message = it.message ?: "Could not open that notebooks folder."
+            onResult(false)
+            return@launch
+        }
+        NoteCraftEngine.setCustomFolder(app, trimmed?.let { File(it).absolutePath })
+        saveJob?.cancel()
+        inkJob?.cancel()
+        engine = next
+        notebooksFolder = next.notebooksFolder
+        usingCustomFolder = next.usingCustomFolder
+        editor = null
+        selection = null
+        lastPage = null
+        fromRecent = false
+        navNotebook = null
+        navFolder = null
+        navSection = null
+        defaultSection = null
+        searchHits = emptyList()
+        searchQuery = ""
+        prefs.edit().remove("page").remove("pageFromRecent").remove("notebook").remove("defaultSection").apply()
+        stack.removeAll { it is Screen.Page }
+        reloadTree()
+        tree.firstOrNull()?.let { selectNotebook(it.path) }
+        narrowList = when {
+            navSection != null -> NarrowList.Pages
+            navNotebook != null -> NarrowList.Sections
+            else -> NarrowList.Recent
+        }
+        io { it.run("settings.default_format.get") }?.let { defaultFormat = if (jsonText(it).startsWith("cmgfm")) "cmgfm" else "html" }
+        message = if (trimmed != null) {
+            "Notebooks folder set to ${next.notebooksFolder}"
+        } else {
+            "Notebooks folder reset to default"
+        }
+        onResult(true)
     }
 
     fun demote(path: String, down: Boolean) = viewModelScope.launch {

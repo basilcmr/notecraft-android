@@ -1,6 +1,12 @@
 package com.alientechsoftware.notecraft.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,9 +38,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -50,12 +58,17 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.alientechsoftware.notecraft.engine.NoteCraftEngine
+import java.io.File
 import kotlinx.coroutines.delay
 
 @Composable
@@ -151,8 +164,9 @@ private fun SearchScreen(vm: AppViewModel) {
         val beside = vm.editor.takeIf { !isNarrow() && vm.stack.getOrNull(vm.stack.lastIndex - 1) is Screen.Page }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val full = maxWidth
+        val listWidth = (full * 0.34f).coerceIn(220.dp, 360.dp)
         Row(Modifier.fillMaxSize()) {
-        LazyColumn(if (beside != null) Modifier.width(159.dp).fillMaxHeight() else Modifier.weight(1f)) {
+        LazyColumn(if (beside != null) Modifier.width(listWidth).fillMaxHeight() else Modifier.weight(1f)) {
             for ((heading, hits) in listOf("In title" to inTitle, "In page text" to inText)) {
                 if (hits.isEmpty()) continue
                 item(key = heading) {
@@ -195,25 +209,96 @@ private fun SearchScreen(vm: AppViewModel) {
     }
 }
 
-/** Settings: the theme, how new pages are written, the Welcome notebook, and About. */
+/** Settings: the theme, how new pages are written, the notebooks folder, the Welcome notebook, and About. */
 @Composable
 private fun SettingsScreen(vm: AppViewModel) {
     val c = LocalChrome.current
+    val context = LocalContext.current
     var themeDialog by remember { mutableStateOf(false) }
     var formatDialog by remember { mutableStateOf(false) }
+    var folderDialog by remember { mutableStateOf(false) }
+    var folderDraft by remember { mutableStateOf("") }
+    var allFilesAccess by remember { mutableStateOf(NoteCraftEngine.hasAllFilesAccess()) }
+    var waitingForAccess by remember { mutableStateOf(false) }
     var welcomeDialog by remember { mutableStateOf(false) }
     // The Welcome notebook was asked for by Help and Support: its how-to pages open once it's in.
     var welcomeForHelp by remember { mutableStateOf(false) }
     var about by remember { mutableStateOf(false) }
     var privacy by remember { mutableStateOf(false) }
     val themeName = mapOf("light" to "Light", "dark" to "Dark", "system" to "System Default")
+
+    val openFolderDialog = {
+        folderDraft = NoteCraftEngine.savedCustomFolder(context) ?: NoteCraftEngine.DEFAULT_CUSTOM_FOLDER
+        folderDialog = true
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        allFilesAccess = NoteCraftEngine.hasAllFilesAccess()
+    }
+
+    val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        val granted = NoteCraftEngine.hasAllFilesAccess()
+        allFilesAccess = granted
+        val wasWaiting = waitingForAccess
+        waitingForAccess = false
+        if (wasWaiting) {
+            if (granted) {
+                openFolderDialog()
+            } else {
+                vm.message = "All files access is needed to use a custom notebooks folder."
+            }
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            val resolved = NoteCraftEngine.documentTreeToPath(uri)
+            if (resolved != null) {
+                folderDraft = resolved
+            } else {
+                vm.message = "Could not map that location to a folder path; type the path directly."
+            }
+        }
+    }
+
+    val onNotebooksFolderClick = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !NoteCraftEngine.hasAllFilesAccess()) {
+            waitingForAccess = true
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            val launched = runCatching { allFilesLauncher.launch(appIntent) }.isSuccess ||
+                runCatching { allFilesLauncher.launch(fallbackIntent) }.isSuccess
+            if (!launched) {
+                waitingForAccess = false
+                vm.message = "Could not open All files access settings on this device."
+            }
+        } else {
+            openFolderDialog()
+        }
+    }
+
+    val folderValue = buildString {
+        append(vm.notebooksFolder)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !allFilesAccess ->
+                append("\nTap to grant All files access and change")
+            vm.usingCustomFolder ->
+                append("\nCustom folder · tap to change")
+            else ->
+                append("\nTap to choose a synced folder")
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(c.column)) {
         TopBar("Settings", navIcon = NoteIcons.Arrow, navLabel = "Back", onNav = { vm.back() })
         // Theme comes last, as phone note apps list it.
         LazyColumn(contentPadding = PaddingValues(top = 4.dp)) {
             item { SettingRow("New pages are written as", if (vm.defaultFormat == "cmgfm") "Markdown" else "HTML") { formatDialog = true } }
             item { SettingRow("Add the Welcome notebook", "What NoteCraft can do, in many languages") { welcomeDialog = true } }
-            item { SettingRow("Notebooks folder", vm.notebooksFolder, onClick = null) }
+            item { SettingRow("Notebooks folder", folderValue, onClick = onNotebooksFolderClick) }
             item {
                 SettingRow("Help and Support", "How-to pages in the Welcome notebook") {
                     if (!vm.openHelp()) {
@@ -225,6 +310,61 @@ private fun SettingsScreen(vm: AppViewModel) {
             item { SettingRow("About", "Version ${com.alientechsoftware.notecraft.BuildConfig.VERSION_NAME}") { about = true } }
             item { SettingRow("Privacy", "No account, no internet access") { privacy = true } }
             item { SettingRow("Theme", themeName[vm.themeMode] ?: "System Default") { themeDialog = true } }
+        }
+    }
+    if (folderDialog) {
+        val candidate = folderDraft.trim().takeIf { it.isNotEmpty() }?.let(::File)
+        val effectivePath = candidate?.takeIf { it.isAbsolute }?.let(NoteCraftEngine::resolvedNotebooksPath)
+        val appendsSubdir = candidate != null && candidate.isAbsolute && candidate.name != "NoteCraft"
+        AppDialog(
+            title = "Notebooks folder",
+            onDismiss = { folderDialog = false },
+            confirm = "Use folder",
+            confirmEnabled = candidate != null && candidate.isAbsolute,
+            onConfirm = {
+                folderDialog = false
+                vm.setNotebooksFolder(folderDraft)
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Choose or type a local folder path (for example your Dropsync folder).",
+                    color = c.navText,
+                    fontSize = 14.sp,
+                )
+                OutlinedTextField(
+                    value = folderDraft,
+                    onValueChange = { folderDraft = it },
+                    singleLine = true,
+                    label = { Text("Folder path") },
+                    placeholder = { Text(NoteCraftEngine.DEFAULT_CUSTOM_FOLDER) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (effectivePath != null) {
+                    Text(
+                        if (appendsSubdir) {
+                            "NoteCraft will open: $effectivePath\n(Tip: pick a folder named NoteCraft to avoid adding a subfolder.)"
+                        } else {
+                            "NoteCraft will open: $effectivePath"
+                        },
+                        color = c.muted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { runCatching { folderPicker.launch(null) }.onFailure { vm.message = "No folder picker available on this device." } }) {
+                        Text("BROWSE", color = c.accent, fontWeight = FontWeight.Medium)
+                    }
+                    if (vm.usingCustomFolder) {
+                        TextButton(onClick = {
+                            folderDialog = false
+                            vm.setNotebooksFolder(null)
+                        }) {
+                            Text("USE DEFAULT", color = c.accent, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
         }
     }
     if (themeDialog) {

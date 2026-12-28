@@ -567,7 +567,7 @@ private fun NavDialogs(vm: AppViewModel, dialog: NavDialog?, close: () -> Unit) 
                 onConfirm = { vm.delete(dialog.node); close() },
             ) {
                 Text(
-                    "\"${dialog.node.title.ifBlank { "Untitled page" }}\" goes to the notebook's recycle bin, where it can be brought back from the desktop app.",
+                    "\"${dialog.node.title.ifBlank { "Untitled page" }}\" goes to the notebook's recycle bin and can be restored from there.",
                     color = LocalChrome.current.navText,
                 )
             }

@@ -1,6 +1,8 @@
 package com.alientechsoftware.notecraft
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -21,7 +23,13 @@ class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        bars(dark = false)
+        val savedTheme = getSharedPreferences("notecraft", Context.MODE_PRIVATE).getString("theme", "system")
+        val initialDark = when (savedTheme) {
+            "light" -> false
+            "dark" -> true
+            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        bars(dark = initialDark)
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             publishQuickNotes(this)

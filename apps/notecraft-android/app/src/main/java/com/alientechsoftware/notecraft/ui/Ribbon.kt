@@ -171,14 +171,7 @@ fun HomeRibbon(vm: AppViewModel, ed: PageEditor) {
             }
         }
         RibbonDrop(NoteIcons.FontColor, "Font Color", on, dots = false, under = { ColourBar(parseColour(span?.colour)) }) { close ->
-            SwatchGrid(TEXT_COLOURS, selected = span?.colour, lighten = c.dark) { hex ->
-                change { it.copy(colour = hex) }
-                close()
-            }
-            MenuText("Automatic") {
-                change { it.copy(colour = null) }
-                close()
-            }
+            TextColorMenu(selected = span?.colour, onPick = { hex -> change { it.copy(colour = hex) }; close() })
         }
         RibbonDrop(NoteIcons.Highlighter, "Highlight", on, dots = false, under = { ColourBar(parseColour(span?.highlight)) }) { close ->
             SwatchGrid(HIGHLIGHTS, selected = span?.highlight, lighten = false) { hex ->
@@ -200,28 +193,10 @@ fun HomeRibbon(vm: AppViewModel, ed: PageEditor) {
         }
         val align = if (on) ed.alignOfFocused() else "left"
         RibbonDrop(alignIcon(align), "Alignment", on) { close ->
-            for ((id, label) in listOf("left" to "Align Left", "center" to "Align Center", "right" to "Align Right")) {
-                BigGlyph(alignIcon(id), label, active = id == align) { ed.setAlign(id); vm.edited(); close() }
-            }
+            AlignMenu(align) { id -> ed.setAlign(id); vm.edited(); close() }
         }
         RibbonDrop(NoteIcons.Styles, "Styles", lines, dots = false) { close ->
-            val current = ed.blockStyleOfFocused()
-            // A short list that scrolls, opened at the line's own style, so it fits under the
-            // ribbon even with the keyboard up.
-            val shown = remember { BringIntoViewRequester() }
-            Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState())) {
-                for ((id, label) in STYLES) {
-                    Box(
-                        Modifier.padding(horizontal = 8.dp, vertical = 3.dp).widthIn(min = 240.dp)
-                            .then(if (id == current) Modifier.bringIntoViewRequester(shown).border(1.dp, c.muted) else Modifier)
-                            .clickable(role = Role.Button) { ed.setBlockStyle(id); vm.edited(); close() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        StyleSample(id, label)
-                    }
-                }
-            }
-            LaunchedEffect(current) { shown.bringIntoView() }
+            StylesMenu(ed.blockStyleOfFocused()) { id -> ed.setBlockStyle(id); vm.edited(); close() }
         }
     }
 }
@@ -256,10 +231,84 @@ fun headingLook(id: String, c: Chrome): Look {
     }
 }
 
-private fun alignIcon(id: String) = when (id) {
+internal fun alignIcon(id: String) = when (id) {
     "center" -> NoteIcons.AlignCenter
     "right" -> NoteIcons.AlignRight
     else -> NoteIcons.AlignLeft
+}
+
+@Composable
+internal fun TextColorMenu(selected: String?, onPick: (String?) -> Unit) {
+    val c = LocalChrome.current
+    SwatchGrid(TEXT_COLOURS, selected = selected, lighten = c.dark) { hex -> onPick(hex) }
+    MenuText("Automatic") { onPick(null) }
+}
+
+@Composable
+internal fun AlignMenu(current: String, onPick: (String) -> Unit) {
+    for ((id, label) in listOf("left" to "Align Left", "center" to "Align Center", "right" to "Align Right")) {
+        BigGlyph(alignIcon(id), label, active = id == current) { onPick(id) }
+    }
+}
+
+@Composable
+internal fun StylesMenu(current: String, onPick: (String) -> Unit) {
+    val c = LocalChrome.current
+    // A short list that scrolls, opened at the line's own style, so it fits under the
+    // ribbon even with the keyboard up.
+    val shown = remember { BringIntoViewRequester() }
+    Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState())) {
+        for ((id, label) in STYLES) {
+            Box(
+                Modifier.padding(horizontal = 8.dp, vertical = 3.dp).widthIn(min = 240.dp)
+                    .then(if (id == current) Modifier.bringIntoViewRequester(shown).border(1.dp, c.muted) else Modifier)
+                    .clickable(role = Role.Button) { onPick(id) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                StyleSample(id, label)
+            }
+        }
+    }
+    LaunchedEffect(current) { shown.bringIntoView() }
+}
+
+@Composable
+internal fun TagsMenu(onTask: () -> Unit, onTag: (String) -> Unit) {
+    MenuTag("◯", LocalChrome.current.accent, "To Do", onTask)
+    for ((id, label) in PageEditor.TAGS) {
+        val (symbol, colour) = tagLook(id)
+        MenuTag(symbol, colour, label) { onTag(id) }
+    }
+}
+
+@Composable
+internal fun PaperMenu(onPick: (String) -> Unit) {
+    Column(Modifier.widthIn(min = 223.dp)) {
+        MenuText("Rule lines") { onPick("college") }
+        MenuText("Grid lines") { onPick("grid-medium") }
+        MenuText("Hide lines") { onPick("none") }
+    }
+}
+
+@Composable
+internal fun PageColorMenu(current: String?, onPick: (String) -> Unit) {
+    val c = LocalChrome.current
+    Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        for (row in NoteColors.names.chunked(3)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for (name in row) {
+                    val on = current == name
+                    val tint = NoteColors.pageTint(name, c.dark, c.page).let { if (c.dark) it else androidx.compose.ui.graphics.lerp(it, NoteColors.of(name, 0, false), 0.25f) }
+                    Box(
+                        Modifier.size(27.dp).background(tint, CircleShape)
+                            .border(if (on) 2.dp else 1.dp, if (on) c.navText else c.muted.copy(alpha = 0.5f), CircleShape)
+                            .clickable(role = Role.Button, onClickLabel = name) { onPick(name) },
+                    )
+                }
+            }
+        }
+    }
+    WideButton("No Color") { onPick("none") }
 }
 
 @Composable
@@ -347,11 +396,10 @@ fun InsertRibbon(vm: AppViewModel, ed: PageEditor, recording: Boolean, onPicture
         RibbonButton(NoteIcons.Task, "To Do", enabled = on, width = 53.dp) { ed.toggleList(ordered = false, task = true); vm.edited() }
         Box(Modifier.width(53.dp), contentAlignment = Alignment.Center) {
             RibbonDrop(NoteIcons.Tag, "Tags", on, dots = false) { close ->
-                MenuTag("◯", LocalChrome.current.accent, "To Do") { ed.toggleList(ordered = false, task = true); vm.edited(); close() }
-                for ((id, label) in PageEditor.TAGS) {
-                    val (symbol, colour) = tagLook(id)
-                    MenuTag(symbol, colour, label) { ed.toggleTag(id); vm.edited(); close() }
-                }
+                TagsMenu(
+                    onTask = { ed.toggleList(ordered = false, task = true); vm.edited(); close() },
+                    onTag = { id -> ed.toggleTag(id); vm.edited(); close() },
+                )
             }
         }
         RibbonButton(NoteIcons.Link, "Link", enabled = on, width = 53.dp, onClick = onLink)
@@ -494,7 +542,6 @@ fun DrawRibbon(ed: PageEditor, tool: Int?, onNib: (Int, Nib) -> Unit, onTool: (I
             }
         }
         DrawTool(NoteIcons.Eraser, null, Color.Unspecified, "Stroke Eraser", enabled = on, picked = tool == ERASER) { onTool(if (tool == ERASER) null else ERASER) }
-        DrawTool(NoteIcons.Select, null, Color.Unspecified, "Shape select", enabled = false, picked = false) {}
         DrawTool(NoteIcons.Lasso, null, Color.Unspecified, "Lasso select", enabled = on, picked = tool == LASSO) { onTool(if (tool == LASSO) null else LASSO) }
         val stop = if (tool != null) c.ribbonIcon else c.ribbonDisabled
         Row(
@@ -539,7 +586,7 @@ private fun DrawTool(icon: ImageVector, band: ImageVector?, ink: Color, label: S
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PenMenu(nib: Nib, onPick: (Nib) -> Unit) {
+internal fun PenMenu(nib: Nib, onPick: (Nib) -> Unit) {
     val c = LocalChrome.current
     val highlighter = nib.isHighlighter
     val widths = InkPalette.widths(nib.tool)
@@ -604,32 +651,11 @@ fun ViewRibbon(vm: AppViewModel, ed: PageEditor, zoom: Float, onZoom: (Float) ->
     val c = LocalChrome.current
     RibbonRow {
         RibbonDrop(NoteIcons.Paper, "Paper", enabled = true, withLabel = true) { close ->
-            // A plain list: the page itself shows which paper it is on.
-            Column(Modifier.widthIn(min = 223.dp)) {
-                MenuText("Rule lines") { vm.setLook(paper = "college"); close() }
-                MenuText("Grid lines") { vm.setLook(paper = "grid-medium"); close() }
-                MenuText("Hide lines") { vm.setLook(paper = "none"); close() }
-            }
+            PaperMenu { paper -> vm.setLook(paper = paper); close() }
         }
         Spacer(Modifier.width(15.dp))
         RibbonDrop(NoteIcons.PageColor, "Page color", enabled = true, withLabel = true) { close ->
-            // Round swatches of the page tints, as they would show behind the page.
-            Column(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                for (row in NoteColors.names.chunked(3)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        for (name in row) {
-                            val on = ed.pageColor == name
-                            val tint = NoteColors.pageTint(name, c.dark, c.page).let { if (c.dark) it else androidx.compose.ui.graphics.lerp(it, NoteColors.of(name, 0, false), 0.25f) }
-                            Box(
-                                Modifier.size(27.dp).background(tint, CircleShape)
-                                    .border(if (on) 2.dp else 1.dp, if (on) c.navText else c.muted.copy(alpha = 0.5f), CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = name) { vm.setLook(color = name); close() },
-                            )
-                        }
-                    }
-                }
-            }
-            WideButton("No Color") { vm.setLook(color = "none"); close() }
+            PageColorMenu(ed.pageColor) { color -> vm.setLook(color = color); close() }
         }
         Spacer(Modifier.width(19.dp))
         RibbonTextButton(NoteIcons.Zoom, "Zoom to 100%", enabled = zoom != 1f) { onZoom(1f) }
