@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -144,6 +147,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.alientechsoftware.notecraft.engine.Block
 import com.alientechsoftware.notecraft.engine.CellSpan
 import com.alientechsoftware.notecraft.engine.FileCard
+import com.alientechsoftware.notecraft.engine.Nib
 import com.alientechsoftware.notecraft.engine.Span
 import com.alientechsoftware.notecraft.engine.SpanEdit
 import com.alientechsoftware.notecraft.engine.TableLook
@@ -393,7 +397,7 @@ fun PageScreen(vm: AppViewModel, ed: PageEditor) {
                 }
                 val tool = drawTool
                 if (narrow && tool != null) {
-                    DrawCard(tool, Modifier.fillMaxWidth()) {
+                    DrawCard(tool, Modifier.fillMaxWidth(), onNib = vm::setNib) {
                         drawTool = it
                         if (it != ERASER) narrowTool = it
                     }
@@ -694,16 +698,28 @@ private fun Modifier.paper(paper: String, c: Chrome): Modifier {
 }
 
 /** The title on its rule, and under it the date and time the page was made. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PageHeader(ed: PageEditor, onEdit: () -> Unit) {
     val c = LocalChrome.current
+    val narrow = isNarrow()
+    val textStart = if (narrow) 4.dp else 15.dp
     val dateIndex = ed.dateBlock()
     // Next, or Enter on a hardware keyboard: on to the first text of the page.
     val toBody = {
         val first = ed.blocks.indices.firstOrNull { it != dateIndex && ed.blocks[it].isText }
         ed.pendingFocus = (first ?: ed.appendParagraph()) to 0
     }
-    Column(Modifier.padding(start = 42.dp, top = 50.dp, end = 12.dp).widthIn(max = 336.dp).fillMaxWidth()) {
+    Column(
+        Modifier
+            .padding(
+                start = if (narrow) 24.dp else 42.dp,
+                top = if (narrow) 32.dp else 50.dp,
+                end = if (narrow) 16.dp else 12.dp,
+            )
+            .widthIn(max = if (narrow) 560.dp else 480.dp)
+            .fillMaxWidth(),
+    ) {
         // A long title wraps onto more lines rather than being cut off at the page's width; it
         // stays one line of text, so a line break typed into it moves on to the page instead.
         BasicTextField(
@@ -720,7 +736,7 @@ private fun PageHeader(ed: PageEditor, onEdit: () -> Unit) {
             cursorBrush = SolidColor(c.accent),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { toBody() }),
-            modifier = Modifier.fillMaxWidth().padding(start = 15.dp, end = 4.dp, bottom = 2.dp).onFocusChanged {
+            modifier = Modifier.fillMaxWidth().padding(start = textStart, end = 4.dp, bottom = 2.dp).onFocusChanged {
                 if (it.isFocused) {
                     ed.caretIn = false
                     ed.focused = -1
@@ -731,8 +747,12 @@ private fun PageHeader(ed: PageEditor, onEdit: () -> Unit) {
         if (dateIndex >= 0) {
             val line = ed.blocks[dateIndex].plainText.trim()
             val cut = line.lastIndexOf(", ")
-            Row(Modifier.padding(start = 15.dp, top = 5.dp)) {
-                Text(if (cut > 0) line.substring(0, cut) else line, color = c.dateText, fontSize = 14.sp, modifier = Modifier.width(208.dp))
+            FlowRow(
+                modifier = Modifier.padding(start = textStart, top = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(if (cut > 0) line.substring(0, cut) else line, color = c.dateText, fontSize = 14.sp)
                 if (cut > 0) Text(line.substring(cut + 2), color = c.dateText, fontSize = 14.sp)
             }
         }
@@ -1812,39 +1832,46 @@ private fun PenButton(drawing: Boolean, icon: ImageVector, enabled: Boolean, onC
     }
 }
 
-/** The narrow card's pens: the red and the green pen and the yellow highlighter from the rack. */
-private val NARROW_RACK = listOf(1, 3, 4)
-
 /**
- * Drawing on a narrow phone: a card under the bar with the pens, the eraser and the selection
- * tools; the tool in use is underlined. ">" folds it to that tool alone, at the right edge.
+ * Drawing on a narrow phone: a card under the bar with all six pens (tap the selected pen again
+ * to customize its colour and width), the eraser and the lasso; the tool in use is underlined.
+ * ">" folds it to that tool alone, at the right edge.
  */
 @Composable
-private fun DrawCard(tool: Int, modifier: Modifier, onTool: (Int) -> Unit) {
+private fun DrawCard(tool: Int, modifier: Modifier, onNib: (Int, Nib) -> Unit, onTool: (Int) -> Unit) {
     val c = LocalChrome.current
     var folded by rememberSaveable { mutableStateOf(false) }
+    var penMenu by remember { mutableStateOf<Int?>(null) }
     val shape = RoundedCornerShape(8.dp)
-    Box(modifier.padding(top = 10.dp, end = if (folded) 15.dp else 0.dp), contentAlignment = if (folded) Alignment.TopEnd else Alignment.TopCenter) {
+    val tools = if (folded) listOf(tool) else InkLayer.RACK.indices.toList() + ERASER + LASSO
+    Box(modifier.padding(top = 10.dp, start = 12.dp, end = if (folded) 15.dp else 12.dp), contentAlignment = if (folded) Alignment.TopEnd else Alignment.TopCenter) {
         Row(Modifier.height(53.dp).shadow(6.dp, shape).background(c.menu, shape).padding(end = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             val fold = if (folded) "Show the pens" else "Fold the pens"
             Box(Modifier.width(34.dp).fillMaxHeight().clickable(role = Role.Button, onClickLabel = fold) { folded = !folded }, contentAlignment = Alignment.Center) {
                 Icon(if (folded) NoteIcons.Back else NoteIcons.Forward, contentDescription = fold, tint = c.accent, modifier = Modifier.size(18.dp))
             }
-            for (i in if (folded) listOf(tool) else NARROW_RACK + ERASER) {
-                val nib = InkLayer.RACK.getOrNull(i)
-                val colour = nib?.let { inkColour(it.colour, c.dark, highlighter = false) }
-                val (icon, band) = when {
-                    i == LASSO -> NoteIcons.Lasso to null
-                    nib == null -> NoteIcons.Eraser to null
-                    nib.isHighlighter -> NoteIcons.MarkerTip to NoteIcons.MarkerBand
-                    else -> NoteIcons.PenTip to NoteIcons.PenBand
+            Row(Modifier.then(if (folded) Modifier else Modifier.horizontalScroll(rememberScrollState())), verticalAlignment = Alignment.CenterVertically) {
+                for (i in tools) {
+                    val nib = InkLayer.RACK.getOrNull(i)
+                    val colour = nib?.let { inkColour(it.colour, c.dark, highlighter = false) }
+                    val (icon, band) = when {
+                        i == LASSO -> NoteIcons.Lasso to null
+                        nib == null -> NoteIcons.Eraser to null
+                        nib.isHighlighter -> NoteIcons.MarkerTip to NoteIcons.MarkerBand
+                        else -> NoteIcons.PenTip to NoteIcons.PenBand
+                    }
+                    val label = nib?.label ?: if (i == LASSO) "Lasso select" else "Stroke Eraser"
+                    Box {
+                        CardTool(icon, label, band, colour, selected = i == tool) {
+                            if (nib != null && i == tool) penMenu = i else onTool(i)
+                        }
+                        if (nib != null) {
+                            AppMenu(penMenu == i, onDismiss = { penMenu = null }) {
+                                PenMenu(nib) { onNib(i, it) }
+                            }
+                        }
+                    }
                 }
-                val label = nib?.label ?: if (i == LASSO) "Lasso select" else "Stroke Eraser"
-                CardTool(icon, label, band, colour, selected = i == tool) { onTool(i) }
-            }
-            if (!folded) {
-                CardTool(NoteIcons.Select, "Shape select", selected = false, enabled = false) {}
-                CardTool(NoteIcons.Lasso, "Lasso select", selected = tool == LASSO) { onTool(LASSO) }
             }
         }
     }
@@ -1889,16 +1916,30 @@ private fun CommandRow(vm: AppViewModel, ed: PageEditor, recording: Boolean, onP
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.divider))
         Box(Modifier.fillMaxWidth().height(48.dp)) {
             Row(Modifier.fillMaxSize().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-                // In a table cell the line commands (to-do, lists, indents, voice, link) don't
-                // reach in, as on the wide ribbon; the marks and the highlight do.
+                // In a table cell the line commands (to-do, tags, lists, indents, voice, link,
+                // styles) don't reach in, as on the wide ribbon; the marks, colours and alignment do.
                 val text = !ed.cellIn
                 if (text) RowCommand(NoteIcons.Task, "To Do") { ed.toggleList(ordered = false, task = true); vm.edited() }
+                if (text) {
+                    RowCommandMenu(NoteIcons.Tag, "Tags") { close ->
+                        TagsMenu(
+                            onTask = { ed.toggleList(ordered = false, task = true); vm.edited(); close() },
+                            onTag = { id -> ed.toggleTag(id); vm.edited(); close() },
+                        )
+                    }
+                }
                 RowCommand(NoteIcons.Camera, "Pictures", onClick = onPicture)
                 if (text) RowCommand(NoteIcons.Dictate, "Voice", onClick = onVoice)
                 RowCommand(NoteIcons.Mic, "Audio", active = recording, onClick = onAudio)
                 RowCommand(NoteIcons.Attach, "File", onClick = onFile)
                 TableControl(vm, ed) { insert -> RowCommand(NoteIcons.Table, "Table", onClick = insert) }
                 TextRowCommands(vm, ed, span, mark, onLink, inCell = !text)
+                RowCommandMenu(NoteIcons.Paper, "Paper") { close ->
+                    PaperMenu { paper -> vm.setLook(paper = paper); close() }
+                }
+                RowCommandMenu(NoteIcons.PageColor, "Page color") { close ->
+                    PageColorMenu(ed.pageColor) { color -> vm.setLook(color = color); close() }
+                }
                 // Room so the last command clears the round button.
                 Spacer(Modifier.width(46.dp))
             }
@@ -1939,7 +1980,33 @@ private fun TextRowCommands(vm: AppViewModel, ed: PageEditor, span: Span?, mark:
         ed.setSpan { it.copy(highlight = if (off) null else "#FFFF00") }
         vm.edited()
     }
+    RowCommandMenu(NoteIcons.FontColor, "Font Color", active = span?.colour != null) { close ->
+        TextColorMenu(selected = span?.colour, onPick = { hex -> ed.setSpan { it.copy(colour = hex) }; vm.edited(); close() })
+    }
+    val align = ed.alignOfFocused()
+    RowCommandMenu(alignIcon(align), "Alignment") { close ->
+        AlignMenu(align) { id -> ed.setAlign(id); vm.edited(); close() }
+    }
+    if (!inCell) {
+        RowCommandMenu(NoteIcons.Styles, "Styles") { close ->
+            StylesMenu(ed.blockStyleOfFocused()) { id -> ed.setBlockStyle(id); vm.edited(); close() }
+        }
+    }
     if (!inCell) RowCommand(NoteIcons.Link, "Link", onClick = onLink)
+}
+
+@Composable
+private fun RowCommandMenu(
+    icon: ImageVector,
+    label: String,
+    active: Boolean = false,
+    menu: @Composable ColumnScope.(close: () -> Unit) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        RowCommand(icon, label, active = active || open) { open = true }
+        AppMenu(open, onDismiss = { open = false }, keepKeyboard = true) { menu { open = false } }
+    }
 }
 
 @Composable

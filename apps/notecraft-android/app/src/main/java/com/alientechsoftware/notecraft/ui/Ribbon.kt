@@ -648,7 +648,6 @@ internal fun PenMenu(nib: Nib, onPick: (Nib) -> Unit) {
 /** VIEW: the paper, the page's colour, and back to 100%. */
 @Composable
 fun ViewRibbon(vm: AppViewModel, ed: PageEditor, zoom: Float, onZoom: (Float) -> Unit) {
-    val c = LocalChrome.current
     RibbonRow {
         RibbonDrop(NoteIcons.Paper, "Paper", enabled = true, withLabel = true) { close ->
             PaperMenu { paper -> vm.setLook(paper = paper); close() }
